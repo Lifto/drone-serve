@@ -1,0 +1,10 @@
+# Models are large, don't commit
+models/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Logs
+*.log
