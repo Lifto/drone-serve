@@ -8,14 +8,64 @@ You are maintaining a drone_serve instance. This file tells you how to check its
 
 ## Data Sources
 
+### Live Endpoints (while server is running)
+
+| Endpoint | Auth | What It Returns |
+|----------|------|-----------------|
+| `GET /health` | None | Server status, model count, loaded count, memory usage |
+| `GET /api/status` | API key | Uptime, total requests, token counts (prompt/completion/cached), cache efficiency, active/waiting requests, loaded models |
+| `GET /admin/api/stats` | Admin | Avg prefill tps, avg generation tps, per-model breakdown, cache stats. Supports `?scope=session` or `?scope=alltime` |
+
+```bash
+curl -s http://localhost:8080/health | python3 -m json.tool
+curl -s http://localhost:8080/api/status | python3 -m json.tool
+```
+
+Key fields from `/api/status`: `uptime_seconds`, `total_requests`, `total_completion_tokens`/`total_prompt_tokens`, `cache_efficiency`, `active_requests`/`waiting_requests`.
+
+### oMLX's Own Logs
+
+- oMLX writes to `~/.omlx/logs/server.log` (daily rotation)
+- Per-request lines look like: `Chat completion: 256 tokens in 2.34s (109.4 tok/s)`
+- Persists metrics across restarts in `~/.omlx/stats.json`
+
+### drone_serve Logs
+
 All data lives in the `logs/` directory (git-ignored):
 
 | File | Format | Contains |
 |------|--------|----------|
 | `logs/drone_serve.log` | Plain text, timestamped lines | Server stdout/stderr — startup banners, request logs, errors, crash output |
 | `logs/restarts.jsonl` | One JSON object per line | Every crash: `{"ts":"...","exit":<code>,"uptime_s":<seconds>}` |
+| `logs/tuning.log` | Plain text, dated entries | Audit trail of health checks and tuning decisions |
 
 `start.sh` is the configuration — all tunable values are env-var defaults at the top of the file.
+
+---
+
+## Step 0: Quick Health Check
+
+Fast path — if the server is running, check endpoints before parsing logs:
+
+```bash
+curl -sf http://localhost:8080/health > /dev/null 2>&1
+```
+
+If that succeeds, the server is up. Then check `/api/status`:
+
+```bash
+curl -s http://localhost:8080/api/status | python3 -m json.tool
+```
+
+Interpret the results:
+
+| Finding | Meaning |
+|---------|---------|
+| `uptime_seconds` < 300 with high `total_requests` | Recently restarted, may be crash-looping |
+| `cache_efficiency` < 10% | Prefix cache not helping — check if prompts vary wildly |
+| `active_requests` at limit and `waiting_requests` > 0 | Saturated — consider increasing `MAX_CONCURRENT` |
+
+If `curl` fails, the server is down. Go to Step 1.
 
 ---
 
@@ -68,6 +118,8 @@ grep -i "out of memory\|OOM\|kIOGPU\|SIGKILL\|oom-kill" logs/drone_serve.log | t
 | `Connection refused` on startup | Port already in use | Another instance running, or port conflict. Kill it or change `PORT`. |
 | `Model not found` or `No such file` | Model directory wrong or download incomplete | Re-run `download.sh`. Check `MODEL_DIR` in start.sh. |
 | No errors, just stops | Engine exited cleanly for unknown reason | Check if system went to sleep. Check disk space. |
+
+You can also check oMLX's own log at `~/.omlx/logs/server.log` — it has per-request token throughput and latency data that drone_serve.log may not capture.
 
 ## Step 3: Detect Resource Changes
 
@@ -161,6 +213,8 @@ Write a brief summary of what you found and changed. Append to `logs/tuning.log`
 - Diagnosis: <what you found>
 - Action: <what you changed, or "no changes needed">
 - Config: HOT_CACHE=XGB, MAX_MODEL_MEMORY=YGB
+- Throughput: <tokens/sec from /api/status or log>
+- Cache efficiency: <% from /api/status>
 ```
 
 If the file doesn't exist, create it. This is the audit trail for tuning decisions.
