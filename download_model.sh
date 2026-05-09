@@ -14,10 +14,9 @@ echo ""
 
 mkdir -p "$MODEL_DIR"
 
-uv run huggingface-cli download \
+hf download \
     "$MODEL_REPO" \
-    --local-dir "$MODEL_DIR/gemma-4-31b-it-UD-MLX-4bit" \
-    --local-dir-use-symlinks False
+    --local-dir "$MODEL_DIR/gemma-4-31b-it-UD-MLX-4bit"
 
 echo ""
 echo "Done! Model saved to: $MODEL_DIR/gemma-4-31b-it-UD-MLX-4bit"
