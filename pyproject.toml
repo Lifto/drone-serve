@@ -4,5 +4,7 @@ version = "0.1.0"
 description = "Add your description here"
 requires-python = ">=3.12"
 dependencies = [
+    "httpx>=0.28.1",
     "huggingface-hub>=1.10.2",
+    "rich>=15.0.0",
 ]
