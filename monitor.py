@@ -317,9 +317,7 @@ def make_request_log(restarts: list[dict]) -> Panel:
     )
     table.add_column("#", style="dim", width=4, justify="right")
     table.add_column("Time", style="bright_white", width=5)
-    table.add_column("P.Tok", style="bright_cyan", justify="right", width=6)
-    table.add_column("C.Tok", style="bright_cyan", justify="right", width=6)
-    table.add_column("Total", style="bright_white", justify="right", width=7)
+    table.add_column("Tokens", style="bright_cyan", justify="right", width=7)
     table.add_column("Dur", style="bright_white", justify="right", width=5)
     table.add_column("tok/s", style="bold bright_magenta", justify="right", width=5)
 
@@ -343,7 +341,7 @@ def make_request_log(restarts: list[dict]) -> Panel:
     display = list(reversed(all_events[-15:]))
 
     if not display:
-        table.add_row("—", "—", "—", "—", "—", "—", "—")
+        table.add_row("—", "—", "—", "—", "—")
     else:
         for e in display:
             if e.get("_crash"):
@@ -355,22 +353,17 @@ def make_request_log(restarts: list[dict]) -> Panel:
                 req_str = f"{reqs}rq" if reqs is not None else ""
                 table.add_row(
                     Text("✕", style=f"bold {color}"),
-                    ts, "", req_str, "",
+                    ts, req_str,
                     f"{up}s",
                     Text(f"[{label}]", style=color),
                 )
             else:
                 num = str(e["num"])
                 ts = e["ts"].strftime("%H:%M") if e.get("ts") else "—"
-                p_tok = f"{e['p_tok']:,}" if e.get("p_tok") else "—"
-                c_tok = f"{e['c_tok']:,}" if e.get("c_tok") is not None else "—"
-                if e.get("c_tok") is not None:
-                    total = f"{(e.get('p_tok') or 0) + e['c_tok']:,}"
-                else:
-                    total = "—"
+                tokens = f"{e['c_tok']:,}" if e.get("c_tok") is not None else "—"
                 dur = f"{e['dur']:.0f}s" if e.get("dur") is not None else "—"
                 tps = f"{e['tps']:.1f}" if e.get("tps") is not None else "—"
-                table.add_row(num, ts, p_tok, c_tok, total, dur, tps)
+                table.add_row(num, ts, tokens, dur, tps)
 
     return Panel(
         table, title="[bold bright_magenta]▸ EVENT LOG[/]",
