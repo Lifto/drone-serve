@@ -54,7 +54,6 @@ STARTUP_RE = re.compile(
 req_bins: dict[int, int] = {}       # epoch minute -> request count
 tok_bins: dict[int, int] = {}       # epoch minute -> token count
 req_log: deque[dict] = deque(maxlen=15)
-tps_history: deque = deque(maxlen=60)
 
 session_reqs: int = 0
 session_aborts: int = 0
@@ -427,14 +426,13 @@ def make_stats(status: dict) -> Panel:
     cap = status.get("model_memory_max_formatted", "?")
     offline = status.get("_down", False) or not status
 
-    avg_tps = sum(tps_history) / len(tps_history) if tps_history else 0
-    cur_tps = tps_history[-1] if tps_history else 0
+    gen_tps = status.get("avg_generation_tps")
 
     t = Text()
     if offline:
         _kv(t, "Gen tok/s", "— (offline)")
     else:
-        _kv(t, "Gen tok/s", f"{cur_tps:.1f}/{avg_tps:.1f} avg", "bold bright_cyan")
+        _kv(t, "Gen tok/s", f"{gen_tps:.1f}" if gen_tps else "—", "bold bright_cyan")
     _kv(
         t, "Cache hit",
         f"{cache:.1f}%" if cache is not None else "— (offline)",
@@ -571,11 +569,8 @@ async def _poll_once(client, console, restarts, last_check):
         fetch_health(client), fetch_status(client),
     )
 
-    tps = status.get("avg_generation_tps")
-    tps_history.append(float(tps) if tps is not None else 0.0)
-
     active = status.get("active_requests", 0)
-    _update_streaming_timing(active, tps)
+    _update_streaming_timing(active, status.get("avg_generation_tps"))
 
     return build_dashboard(health, status, restarts, console.width)
 
