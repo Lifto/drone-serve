@@ -305,11 +305,11 @@ def make_header(status_data: dict) -> Panel:
     t.append(f"    ◆ {rpm:.1f}/min", style="dim bright_cyan")
     t.append("    ")
     if down:
-        t.append("● DOWN", style="bold bright_red")
+        t.append("● DOWN      ", style="bold bright_red")
     elif active:
         t.append("● GENERATING", style="bold bright_green")
     else:
-        t.append("● IDLE", style="dim")
+        t.append("● IDLE      ", style="dim")
 
     return Panel(t, box=box.HEAVY, style="bright_magenta on black", padding=(0, 1))
 
