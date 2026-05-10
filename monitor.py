@@ -378,40 +378,25 @@ def make_request_log(restarts: list[dict]) -> Panel:
 
 
 # Panel 3 — Histogram: Requests/min (last 60 minutes, sparkline)
-def make_req_histogram() -> Panel:
-    spark, oldest, newest = build_sparkline_from_bins(req_bins)
+def _make_histogram(
+    bins: dict[int, int], title: str, color: str, inner_w: int,
+    no_data_msg: str | None = None,
+) -> Panel:
+    num_bins = max(10, inner_w - 4)
+    spark, oldest, newest = build_sparkline_from_bins(bins, num_bins)
     oldest_str = datetime.fromtimestamp(oldest).strftime("%H:%M")
     newest_str = datetime.fromtimestamp(newest).strftime("%H:%M")
     t = Text()
-    t.append("  ")
-    t.append(spark, style="bright_cyan")
-    t.append(f"\n  {oldest_str}", style="dim")
-    gap = max(1, 60 - len(oldest_str) - len(newest_str))
+    t.append(" ")
+    t.append(spark, style=color)
+    if no_data_msg and not any(bins.values()):
+        t.append(f"\n {no_data_msg}", style="dim")
+    gap = max(1, num_bins - len(oldest_str) - len(newest_str))
+    t.append(f"\n {oldest_str}", style="dim")
     t.append(" " * gap, style="dim")
     t.append(newest_str, style="dim")
     return Panel(
-        t, title="[bold bright_magenta]▸ REQUESTS/MIN[/]",
-        box=box.HEAVY, style="bright_cyan on black", padding=(0, 0),
-    )
-
-
-# Panel 4 — Histogram: Tokens/min (last 60 minutes, sparkline)
-def make_tok_histogram() -> Panel:
-    spark, oldest, newest = build_sparkline_from_bins(tok_bins)
-    oldest_str = datetime.fromtimestamp(oldest).strftime("%H:%M")
-    newest_str = datetime.fromtimestamp(newest).strftime("%H:%M")
-    has_data = any(tok_bins.values())
-    t = Text()
-    t.append("  ")
-    t.append(spark, style="bright_magenta")
-    if not has_data:
-        t.append("\n  (streaming — token data unavailable)", style="dim")
-    t.append(f"\n  {oldest_str}", style="dim")
-    gap = max(1, 60 - len(oldest_str) - len(newest_str))
-    t.append(" " * gap, style="dim")
-    t.append(newest_str, style="dim")
-    return Panel(
-        t, title="[bold bright_magenta]▸ TOKENS/MIN[/]",
+        t, title=f"[bold bright_magenta]▸ {title}[/]",
         box=box.HEAVY, style="bright_cyan on black", padding=(0, 0),
     )
 
@@ -479,9 +464,13 @@ def build_dashboard(
 
     hdr = make_header(status)
     log_panel = make_request_log(restarts)
-    hist_r = make_req_histogram()
-    hist_t = make_tok_histogram()
     stats = make_stats(status)
+    hist_w = (width - 30 if width >= 80 else width) - 2
+    hist_r = _make_histogram(req_bins, "REQUESTS/MIN", "bright_cyan", hist_w)
+    hist_t = _make_histogram(
+        tok_bins, "TOKENS/MIN", "bright_magenta", hist_w,
+        no_data_msg="(streaming — no per-request token data)",
+    )
 
     layout = Layout()
 
