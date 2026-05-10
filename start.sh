@@ -1,6 +1,6 @@
 #!/bin/bash
 # drone_serve — local LLM inference endpoint
-# Serves Gemma 4 31B Dense (Q4) via oMLX on all interfaces
+# Serves Gemma 4 26B MoE (A4B, Q4) via oMLX on all interfaces
 #
 # Usage: ./start.sh
 #   Ctrl+C to stop. Auto-restarts on crash.
@@ -11,7 +11,7 @@
 #   DRONE_SERVE_PORT           Port (default: 8080)
 #   DRONE_SERVE_MAX_MEMORY     Model weight memory (default: 30GB)
 #   DRONE_SERVE_MAX_PROCESS    Total process memory cap (default: disabled)
-#   DRONE_SERVE_HOT_CACHE      In-memory KV cache (default: 4GB)
+#   DRONE_SERVE_HOT_CACHE      In-memory KV cache (default: 4GB, was 1GB for 31B)
 #   DRONE_SERVE_SSD_CACHE      SSD KV cache overflow (default: 50GB)
 #   DRONE_SERVE_MAX_CONCURRENT Max parallel requests (default: 1)
 #   DRONE_SERVE_LOG_DIR        Log directory (default: ./logs)
@@ -23,7 +23,7 @@ HOST="${DRONE_SERVE_HOST:-0.0.0.0}"
 PORT="${DRONE_SERVE_PORT:-8080}"
 MAX_MODEL_MEMORY="${DRONE_SERVE_MAX_MEMORY:-30GB}"
 MAX_PROCESS_MEMORY="${DRONE_SERVE_MAX_PROCESS:-auto}"
-HOT_CACHE="${DRONE_SERVE_HOT_CACHE:-1GB}"
+HOT_CACHE="${DRONE_SERVE_HOT_CACHE:-4GB}"
 SSD_CACHE="${DRONE_SERVE_SSD_CACHE:-50GB}"
 MAX_CONCURRENT="${DRONE_SERVE_MAX_CONCURRENT:-1}"
 RESTART_DELAY="${DRONE_SERVE_RESTART_DELAY:-3}"
