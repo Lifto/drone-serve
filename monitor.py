@@ -11,7 +11,7 @@ import termios
 import time
 import tty
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -130,7 +130,7 @@ def _process_log_line(line: str) -> None:
         dur = float(m.group(3))
         tps = float(m.group(4))
         try:
-            ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S")
+            ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone()
             epoch = int(ts.timestamp())
             minute = epoch - (epoch % 60)
             tok_bins[minute] = tok_bins.get(minute, 0) + tokens
@@ -153,7 +153,7 @@ def _process_log_line(line: str) -> None:
         ts_str = m.group(1)
         ts = None
         try:
-            ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S")
+            ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone()
             epoch = int(ts.timestamp())
             minute = epoch - (epoch % 60)
             req_bins[minute] = req_bins.get(minute, 0) + 1
@@ -230,7 +230,7 @@ def get_system_free_gb() -> str:
         free_bytes = (free_pages + inactive_pages) * page_size
         free_gb = free_bytes / 1024**3
         total_gb = total_bytes / 1024**3
-        return f"{free_gb:.1f} GB free of {total_gb:.0f} GB"
+        return f"{free_gb:.1f}/{total_gb:.0f} GB free"
     except Exception:
         return "?"
 
@@ -403,7 +403,7 @@ def make_stats(status: dict) -> Panel:
     if offline:
         _kv(t, "Gen tok/s", "— (offline)")
     else:
-        _kv(t, "Gen tok/s", f"{cur_tps:.1f} current / {avg_tps:.1f} avg", "bold bright_cyan")
+        _kv(t, "Gen tok/s", f"{cur_tps:.1f} cur / {avg_tps:.1f} avg", "bold bright_cyan")
     _kv(
         t, "Cache hit",
         f"{cache:.1f}%" if cache is not None else "— (offline)",
@@ -422,7 +422,8 @@ def make_stats(status: dict) -> Panel:
             bar = "█" * filled + "░" * (8 - filled)
             clr = "bright_green" if pct < 0.8 else ("bright_yellow" if pct < 0.95 else "bright_red")
             t.append(f"  {'Model mem':<12}", style="bright_magenta")
-            t.append(f"{used} / {cap} {bar} {pct * 100:.0f}%\n", style=clr)
+            t.append(f"{used} / {cap}\n", style="bright_white")
+            t.append(f"  {'':12}{bar} {pct * 100:.0f}%\n", style=clr)
         except (ValueError, AttributeError):
             _kv(t, "Model mem", f"{used} / {cap}")
     else:
@@ -446,7 +447,7 @@ def make_crashes(restarts: list[dict]) -> Panel:
             raw_ts = entry.get("ts", "?")
             try:
                 dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
-                ts = dt.strftime("%Y-%m-%d %H:%M")
+                ts = dt.astimezone().strftime("%Y-%m-%d %H:%M")
             except (ValueError, AttributeError):
                 ts = str(raw_ts)[:16]
             ec = entry.get("exit", "?")
