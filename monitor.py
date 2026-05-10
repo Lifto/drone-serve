@@ -66,6 +66,7 @@ _request_start: float | None = None
 _prev_session_reqs: int = 0
 _prev_completion_tokens: int = 0
 _prompt_at_start: int = 0
+_completion_at_start: int = 0
 
 
 # ━━━ data fetching ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -402,19 +403,24 @@ def _make_histogram(
 # NOTE: All primary clients (OpenCode/Wolf) use streaming — token counts
 # come from /api/status cumulative counters, not log-line parsing.
 def make_stats(status: dict) -> Panel:
-    gen = status.get("avg_generation_tps")
     cache = status.get("cache_efficiency")
     used = status.get("model_memory_used_formatted", "?")
     cap = status.get("model_memory_max_formatted", "?")
     offline = status.get("_down", False) or not status
 
-    gen_tps = status.get("avg_generation_tps")
-
     t = Text()
     if offline:
-        _kv(t, "Gen tok/s", "— (offline)")
+        _kv(t, "Sys tok/s", "— (offline)")
+        _kv(t, "Req tok/s", "— (offline)")
     else:
-        _kv(t, "Gen tok/s", f"{gen_tps:.1f}" if gen_tps else "—", "bold bright_cyan")
+        # System throughput: total completion tokens / uptime (drops when idle)
+        total_c = status.get("total_completion_tokens", 0)
+        uptime = status.get("uptime_seconds", 0)
+        sys_tps = total_c / uptime if uptime > 0 else 0
+        _kv(t, "Sys tok/s", f"{sys_tps:.1f}", "bold bright_cyan")
+        # Per-request average generation speed (when actively generating)
+        req_tps = status.get("avg_generation_tps")
+        _kv(t, "Req tok/s", f"{req_tps:.1f}" if req_tps else "—", "bright_white")
     _kv(
         t, "Cache hit",
         f"{cache:.1f}%" if cache is not None else "— (offline)",
@@ -519,26 +525,29 @@ def check_quit() -> bool:
 
 
 def _update_streaming_timing(
-    active: int, avg_tps: float | None, total_prompt: int,
+    active: int, total_prompt: int, total_completion: int,
 ) -> None:
-    global _prev_active, _request_start, _prev_session_reqs, _prompt_at_start
+    global _prev_active, _request_start, _prev_session_reqs
+    global _prompt_at_start, _completion_at_start
     wall = time.monotonic()
 
     if _prev_active == 0 and active >= 1:
         _request_start = wall
         _prompt_at_start = total_prompt
+        _completion_at_start = total_completion
 
     if _prev_active >= 1 and active == 0 and _request_start is not None:
         dur = wall - _request_start
         p_tok = total_prompt - _prompt_at_start if _prompt_at_start else None
+        c_tok = total_completion - _completion_at_start if _completion_at_start else None
+        tps = c_tok / dur if c_tok and dur > 0 else None
         new_reqs = session_reqs - _prev_session_reqs
         if new_reqs >= 1 and req_log:
             entry = req_log[-1]
-            if entry.get("dur") is None and avg_tps and avg_tps > 0:
-                est_tok = int(dur * avg_tps)
+            if entry.get("dur") is None:
                 entry["dur"] = dur
-                entry["tps"] = avg_tps
-                entry["c_tok"] = est_tok
+                entry["tps"] = tps
+                entry["c_tok"] = c_tok
                 entry["p_tok"] = p_tok
         _request_start = None
         _prev_session_reqs = session_reqs
@@ -562,8 +571,9 @@ async def _poll_once(client, console, restarts, last_check):
 
     active = status.get("active_requests", 0)
     _update_streaming_timing(
-        active, status.get("avg_generation_tps"),
+        active,
         status.get("total_prompt_tokens", 0),
+        status.get("total_completion_tokens", 0),
     )
 
     global _prev_completion_tokens
