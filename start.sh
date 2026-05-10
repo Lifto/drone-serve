@@ -1,6 +1,6 @@
 #!/bin/bash
 # drone_serve — local LLM inference endpoint
-# Serves Gemma 4 26B MoE (A4B, Q4) via oMLX on all interfaces
+# Serves Qwen3 14B Dense (DWQ Q4) via oMLX on all interfaces
 #
 # Usage: ./start.sh
 #   Ctrl+C to stop. Auto-restarts on crash.

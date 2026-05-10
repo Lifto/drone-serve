@@ -314,8 +314,8 @@ def make_header(status_data: dict) -> Panel:
     return Panel(t, box=box.HEAVY, style="bright_magenta on black", padding=(0, 1))
 
 
-# Panel 2 — Request Log (scrolling table, last 15)
-def make_request_log() -> Panel:
+# Panel 2 — Event Log (requests + crashes, scrolling, last 15)
+def make_request_log(restarts: list[dict]) -> Panel:
     table = Table(
         box=box.SIMPLE_HEAVY, style="bright_cyan",
         padding=(0, 1), expand=True,
@@ -328,26 +328,57 @@ def make_request_log() -> Panel:
     table.add_column("Dur", style="bright_white", justify="right", width=5)
     table.add_column("tok/s", style="bold bright_magenta", justify="right", width=5)
 
-    entries = list(reversed(req_log))
-    if not entries:
+    # Build crash entries from restarts.jsonl
+    crash_events: list[dict] = []
+    for entry in restarts:
+        raw_ts = entry.get("ts", "")
+        try:
+            dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00")).astimezone()
+        except (ValueError, AttributeError):
+            dt = None
+        crash_events.append({
+            "_crash": True, "ts": dt,
+            "exit": entry.get("exit", "?"),
+            "uptime_s": entry.get("uptime_s", "?"),
+            "requests": entry.get("requests"),
+        })
+
+    # Combine: crashes (older) + current session requests (newer), take last 15
+    all_events = crash_events + list(req_log)
+    display = list(reversed(all_events[-15:]))
+
+    if not display:
         table.add_row("—", "—", "—", "—", "—", "—", "—")
     else:
-        for e in entries:
-            num = str(e["num"])
-            ts = e["ts"].strftime("%H:%M") if e.get("ts") else "—"
-            p_tok = f"{e['p_tok']:,}" if e.get("p_tok") else "—"
-            c_tok = f"{e['c_tok']:,}" if e.get("c_tok") is not None else "—"
-            if e.get("c_tok") is not None:
-                total = f"{(e.get('p_tok') or 0) + e['c_tok']:,}"
+        for e in display:
+            if e.get("_crash"):
+                ec = e.get("exit", "?")
+                label, color = classify_exit(ec) if isinstance(ec, int) else ("?", "dim")
+                ts = e["ts"].strftime("%H:%M") if e.get("ts") else "—"
+                up = e.get("uptime_s", "?")
+                reqs = e.get("requests")
+                req_str = f"{reqs}rq" if reqs is not None else ""
+                table.add_row(
+                    Text("✕", style=f"bold {color}"),
+                    ts, "", req_str, "",
+                    f"{up}s",
+                    Text(f"[{label}]", style=color),
+                )
             else:
-                total = "—"
-            dur = f"{e['dur']:.0f}s" if e.get("dur") is not None else "—"
-            tps = f"{e['tps']:.1f}" if e.get("tps") is not None else "—"
-            table.add_row(num, ts, p_tok, c_tok, total, dur, tps)
+                num = str(e["num"])
+                ts = e["ts"].strftime("%H:%M") if e.get("ts") else "—"
+                p_tok = f"{e['p_tok']:,}" if e.get("p_tok") else "—"
+                c_tok = f"{e['c_tok']:,}" if e.get("c_tok") is not None else "—"
+                if e.get("c_tok") is not None:
+                    total = f"{(e.get('p_tok') or 0) + e['c_tok']:,}"
+                else:
+                    total = "—"
+                dur = f"{e['dur']:.0f}s" if e.get("dur") is not None else "—"
+                tps = f"{e['tps']:.1f}" if e.get("tps") is not None else "—"
+                table.add_row(num, ts, p_tok, c_tok, total, dur, tps)
 
     return Panel(
-        table, title="[bold bright_magenta]▸ REQUEST LOG[/]",
-        subtitle="[dim]last 15[/]",
+        table, title="[bold bright_magenta]▸ EVENT LOG[/]",
         box=box.HEAVY, style="bright_cyan on black", padding=(0, 0),
     )
 
@@ -440,37 +471,6 @@ def make_stats(status: dict) -> Panel:
     )
 
 
-# Panel 6 — Crash History (last 5 from restarts.jsonl)
-def make_crashes(restarts: list[dict]) -> Panel:
-    if not restarts:
-        t = Text("  No crashes recorded", style="dim bright_green")
-    else:
-        t = Text()
-        for i, entry in enumerate(reversed(restarts)):
-            raw_ts = entry.get("ts", "?")
-            try:
-                dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
-                ts = dt.astimezone().strftime("%Y-%m-%d %H:%M")
-            except (ValueError, AttributeError):
-                ts = str(raw_ts)[:16]
-            ec = entry.get("exit", "?")
-            up = entry.get("uptime_s", "?")
-            reqs = entry.get("requests")
-            req_str = f"{reqs} reqs" if reqs is not None else ""
-            label, color = classify_exit(ec) if isinstance(ec, int) else ("?", "dim")
-            t.append(f"  {ts}  exit={str(ec):<4} up={up}s  ", style="dim white")
-            if req_str:
-                t.append(f"{req_str}  ", style="bright_white")
-            t.append(f"[{label}]", style=color)
-            if i < len(restarts) - 1:
-                t.append("\n")
-    return Panel(
-        t, title="[bold bright_magenta]▸ CRASH HISTORY[/]",
-        subtitle="[dim]last 5[/]", box=box.HEAVY,
-        style="bright_cyan on black", padding=(0, 0),
-    )
-
-
 # ━━━ layout assembly ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 def build_dashboard(
     health: dict, status: dict, restarts: list[dict], width: int,
@@ -480,16 +480,14 @@ def build_dashboard(
         status.setdefault("_down", True)
 
     hdr = make_header(status)
-    log_panel = make_request_log()
+    log_panel = make_request_log(restarts)
     hist_r = make_req_histogram()
     hist_t = make_tok_histogram()
     stats = make_stats(status)
-    crashes = make_crashes(restarts)
 
     layout = Layout()
 
     if width >= 120:
-        # Wide: log+histograms left, stats+crashes right
         mid = Layout(name="mid")
         left = Layout(name="left", ratio=2)
         left.split_column(
@@ -497,18 +495,12 @@ def build_dashboard(
             Layout(hist_r, size=5),
             Layout(hist_t, size=5),
         )
-        right = Layout(name="right")
-        right.split_column(
-            Layout(stats),
-            Layout(crashes, size=9),
-        )
-        mid.split_row(left, right)
+        mid.split_row(left, Layout(stats))
         layout.split_column(
             Layout(hdr, size=3),
             mid,
         )
     elif width >= 80:
-        # Medium: log+histograms left, stats right; crashes bottom
         mid = Layout(name="mid")
         left = Layout(name="left", ratio=2)
         left.split_column(
@@ -520,17 +512,14 @@ def build_dashboard(
         layout.split_column(
             Layout(hdr, size=3),
             mid,
-            Layout(crashes, size=9),
         )
     else:
-        # Narrow: stacked
         layout.split_column(
             Layout(hdr, size=3),
             Layout(log_panel, size=12),
             Layout(hist_r, size=5),
             Layout(hist_t, size=5),
             Layout(stats, size=10),
-            Layout(crashes, size=9),
         )
 
     return layout
