@@ -133,7 +133,7 @@ def _process_log_line(line: str) -> None:
         dur = float(m.group(3))
         tps = float(m.group(4))
         try:
-            ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone()
+            ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S")
             epoch = int(ts.timestamp())
             minute = epoch - (epoch % 60)
             tok_bins[minute] = tok_bins.get(minute, 0) + tokens
@@ -156,7 +156,7 @@ def _process_log_line(line: str) -> None:
         ts_str = m.group(1)
         ts = None
         try:
-            ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone()
+            ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S")
             epoch = int(ts.timestamp())
             minute = epoch - (epoch % 60)
             req_bins[minute] = req_bins.get(minute, 0) + 1
