@@ -3,11 +3,13 @@ import sys
 import os
 import time
 import re
+import json
 from datetime import datetime, timezone
 from collections import defaultdict
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_LOG = os.path.join(SCRIPT_DIR, "logs", "drone_serve.log")
+RESTARTS_LOG = os.path.join(SCRIPT_DIR, "logs", "restarts.jsonl")
 
 BUCKET_SECONDS = 60
 NUM_BUCKETS = 60
@@ -28,7 +30,7 @@ REQUEST_PATTERNS = [
 ]
 
 STARTUP_RE = re.compile(
-    r'^\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\] drone_serve starting'
+    r'^\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\] omlx starting'
 )
 
 
@@ -39,9 +41,11 @@ def parse_log(log_path):
         first_start: datetime | None
         last_start: datetime | None
         total: int
+        session_requests: int  (requests since last restart)
     """
     requests_by_bucket = defaultdict(int)
     total = 0
+    session_requests = 0
     first_start = None
     last_start = None
 
@@ -56,6 +60,7 @@ def parse_log(log_path):
                         if first_start is None:
                             first_start = ts
                         last_start = ts
+                        session_requests = 0
                     except ValueError:
                         pass
                     continue
@@ -69,16 +74,85 @@ def parse_log(log_path):
                             bucket = epoch - (epoch % BUCKET_SECONDS)
                             requests_by_bucket[bucket] += 1
                             total += 1
+                            session_requests += 1
                         except ValueError:
                             pass
                         break
 
     except FileNotFoundError:
-        return None, None, None, 0
+        return None, None, None, 0, 0
     except PermissionError:
-        return None, None, None, 0
+        return None, None, None, 0, 0
 
-    return requests_by_bucket, first_start, last_start, total
+    return requests_by_bucket, first_start, last_start, total, session_requests
+
+
+def parse_crash_history(log_path, restarts_path):
+    """Parse restarts.jsonl and correlate with log to get request counts per session.
+
+    Returns list of dicts: [{ts, exit, uptime_s, requests}, ...]
+    """
+    # Parse restart entries
+    restarts = []
+    try:
+        with open(restarts_path, "r") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    restarts.append(json.loads(line))
+    except (FileNotFoundError, PermissionError):
+        return []
+
+    if not restarts:
+        return []
+
+    # Parse all session boundaries and request counts from the log
+    sessions = []  # [(start_epoch, request_count)]
+    current_start = None
+    current_requests = 0
+
+    try:
+        with open(log_path, "r", errors="replace") as f:
+            for line in f:
+                m = STARTUP_RE.match(line)
+                if m:
+                    if current_start is not None:
+                        sessions.append((current_start, current_requests))
+                    try:
+                        ts = datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%SZ")
+                        current_start = int(ts.replace(tzinfo=timezone.utc).timestamp())
+                        current_requests = 0
+                    except ValueError:
+                        pass
+                    continue
+
+                for pat in REQUEST_PATTERNS:
+                    if pat.match(line):
+                        current_requests += 1
+                        break
+
+        # Final open session
+        if current_start is not None:
+            sessions.append((current_start, current_requests))
+    except (FileNotFoundError, PermissionError):
+        pass
+
+    # Match restarts to sessions by timestamp proximity
+    for r in restarts:
+        crash_ts = int(datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc).timestamp())
+        start_ts = crash_ts - r["uptime_s"]
+        # Find the session that started closest to start_ts
+        best = None
+        best_diff = float("inf")
+        for s_start, s_reqs in sessions:
+            diff = abs(s_start - start_ts)
+            if diff < best_diff:
+                best_diff = diff
+                best = s_reqs
+        r["requests"] = best if best is not None and best_diff < 60 else None
+
+    return restarts
 
 
 def sparkline_char(value, max_val):
@@ -109,7 +183,9 @@ def render(log_path):
     now_epoch = int(time.time())
     now_bucket = now_epoch - (now_epoch % BUCKET_SECONDS)
 
-    requests_by_bucket, first_start, last_start, total = parse_log(log_path)
+    result = parse_log(log_path)
+    requests_by_bucket, first_start, last_start, total, session_requests = result
+    crash_history = parse_crash_history(log_path, RESTARTS_LOG)
 
     clear_screen()
 
@@ -162,7 +238,7 @@ def render(log_path):
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     print(f"  Log:     {log_path}")
     print(f"  Time:    {now_str}")
-    print(f"  Uptime:  {uptime_str} (since last start)")
+    print(f"  Uptime:  {uptime_str}   |   Session: {session_requests} requests")
     print(f"  Total:   {total} requests   |   Rate: {rate_per_min:.1f} req/min (5-min avg)")
     print(f"  Window:  last {NUM_BUCKETS} minutes   |   Peak: {max_count} req/min")
     print()
@@ -197,6 +273,18 @@ def render(log_path):
 
     if shown == 0:
         print("    (no requests in the displayed 60-minute window)")
+
+    if crash_history:
+        print()
+        print("  Crash history (last 8):")
+        for entry in crash_history[-8:]:
+            ts = entry["ts"].replace("T", " ").replace("Z", "")
+            exit_code = entry["exit"]
+            uptime = format_duration(entry["uptime_s"])
+            reqs = entry.get("requests")
+            req_str = f"{reqs} reqs" if reqs is not None else "? reqs"
+            reason = "OOM" if exit_code == 134 else "KILL" if exit_code == 137 else f"exit {exit_code}"
+            print(f"    {ts}  {reason:<5}  up {uptime:<8}  {req_str}")
 
     print()
     print(f"  Refreshing every {REFRESH_INTERVAL}s — Ctrl+C to exit")
