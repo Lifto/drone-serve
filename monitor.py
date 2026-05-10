@@ -65,6 +65,7 @@ _prev_active: int = 0
 _request_start: float | None = None
 _prev_session_reqs: int = 0
 _prev_completion_tokens: int = 0
+_prompt_at_start: int = 0
 
 
 # ━━━ data fetching ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -317,7 +318,8 @@ def make_request_log(restarts: list[dict]) -> Panel:
     )
     table.add_column("#", style="dim", width=4, justify="right")
     table.add_column("Time", style="bright_white", width=5)
-    table.add_column("Tokens", style="bright_cyan", justify="right", width=7)
+    table.add_column("Ctx", style="bright_white", justify="right", width=7)
+    table.add_column("Out", style="bright_cyan", justify="right", width=7)
     table.add_column("Dur", style="bright_white", justify="right", width=5)
     table.add_column("tok/s", style="bold bright_magenta", justify="right", width=5)
 
@@ -341,7 +343,7 @@ def make_request_log(restarts: list[dict]) -> Panel:
     display = list(reversed(all_events[-15:]))
 
     if not display:
-        table.add_row("—", "—", "—", "—", "—")
+        table.add_row("—", "—", "—", "—", "—", "—")
     else:
         for e in display:
             if e.get("_crash"):
@@ -353,17 +355,18 @@ def make_request_log(restarts: list[dict]) -> Panel:
                 req_str = f"{reqs}rq" if reqs is not None else ""
                 table.add_row(
                     Text("✕", style=f"bold {color}"),
-                    ts, req_str,
+                    ts, "", req_str,
                     f"{up}s",
                     Text(f"[{label}]", style=color),
                 )
             else:
                 num = str(e["num"])
                 ts = e["ts"].strftime("%H:%M") if e.get("ts") else "—"
-                tokens = f"{e['c_tok']:,}" if e.get("c_tok") is not None else "—"
+                ctx = f"{e['p_tok']:,}" if e.get("p_tok") is not None else "—"
+                out = f"{e['c_tok']:,}" if e.get("c_tok") is not None else "—"
                 dur = f"{e['dur']:.0f}s" if e.get("dur") is not None else "—"
                 tps = f"{e['tps']:.1f}" if e.get("tps") is not None else "—"
-                table.add_row(num, ts, tokens, dur, tps)
+                table.add_row(num, ts, ctx, out, dur, tps)
 
     return Panel(
         table, title="[bold bright_magenta]▸ EVENT LOG[/]",
@@ -515,15 +518,19 @@ def check_quit() -> bool:
     return False
 
 
-def _update_streaming_timing(active: int, avg_tps: float | None) -> None:
-    global _prev_active, _request_start, _prev_session_reqs
+def _update_streaming_timing(
+    active: int, avg_tps: float | None, total_prompt: int,
+) -> None:
+    global _prev_active, _request_start, _prev_session_reqs, _prompt_at_start
     wall = time.monotonic()
 
     if _prev_active == 0 and active >= 1:
         _request_start = wall
+        _prompt_at_start = total_prompt
 
     if _prev_active >= 1 and active == 0 and _request_start is not None:
         dur = wall - _request_start
+        p_tok = total_prompt - _prompt_at_start if _prompt_at_start else None
         new_reqs = session_reqs - _prev_session_reqs
         if new_reqs >= 1 and req_log:
             entry = req_log[-1]
@@ -532,6 +539,7 @@ def _update_streaming_timing(active: int, avg_tps: float | None) -> None:
                 entry["dur"] = dur
                 entry["tps"] = avg_tps
                 entry["c_tok"] = est_tok
+                entry["p_tok"] = p_tok
         _request_start = None
         _prev_session_reqs = session_reqs
 
@@ -553,7 +561,10 @@ async def _poll_once(client, console, restarts, last_check):
     )
 
     active = status.get("active_requests", 0)
-    _update_streaming_timing(active, status.get("avg_generation_tps"))
+    _update_streaming_timing(
+        active, status.get("avg_generation_tps"),
+        status.get("total_prompt_tokens", 0),
+    )
 
     global _prev_completion_tokens
     cur_tokens = status.get("total_completion_tokens", 0)
