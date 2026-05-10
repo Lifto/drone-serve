@@ -58,10 +58,8 @@ tps_history: deque = deque(maxlen=60)
 
 session_reqs: int = 0
 session_aborts: int = 0
-peak_ctx: int = 0
 
 log_pos: int = 0
-prev_total_tokens: int = 0
 _req_counter: int = 0
 _pending_completion: dict = {}
 _prev_active: int = 0
@@ -101,10 +99,9 @@ def load_restarts() -> list[dict]:
 
 # ━━━ log tailing ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 def _reset_session() -> None:
-    global session_reqs, session_aborts, peak_ctx, _req_counter
+    global session_reqs, session_aborts, _req_counter
     session_reqs = 0
     session_aborts = 0
-    peak_ctx = 0
     _req_counter = 0
     req_log.clear()
     req_bins.clear()
@@ -113,7 +110,7 @@ def _reset_session() -> None:
 
 
 def _process_log_line(line: str) -> None:
-    global session_reqs, session_aborts, peak_ctx, _req_counter
+    global session_reqs, session_aborts, _req_counter
 
     # Startup marker — reset session counters
     if STARTUP_RE.match(line):
@@ -139,8 +136,6 @@ def _process_log_line(line: str) -> None:
             tok_bins[minute] = tok_bins.get(minute, 0) + tokens
         except ValueError:
             pass
-        if tokens > peak_ctx:
-            peak_ctx = tokens
         # Attach to last request entry if it lacks token data
         if req_log and req_log[-1]["c_tok"] is None:
             req_log[-1]["c_tok"] = tokens
@@ -422,7 +417,9 @@ def make_tok_histogram() -> Panel:
     )
 
 
-# Panel 5 — Stats (gen tok/s, cache, peak ctx, aborts, model mem, system mem)
+# Panel 5 — Stats (gen tok/s, cache, avg ctx, aborts, model mem, system mem)
+# NOTE: All primary clients (OpenCode/Wolf) use streaming — token counts
+# come from /api/status cumulative counters, not log-line parsing.
 def make_stats(status: dict) -> Panel:
     gen = status.get("avg_generation_tps")
     cache = status.get("cache_efficiency")
@@ -443,7 +440,10 @@ def make_stats(status: dict) -> Panel:
         f"{cache:.1f}%" if cache is not None else "— (offline)",
         "bright_green",
     )
-    _kv(t, "Peak ctx", f"{peak_ctx:,} tokens" if peak_ctx else "—")
+    total_p = status.get("total_prompt_tokens", 0)
+    total_r = status.get("total_requests", 0)
+    avg_ctx = total_p // total_r if total_r else 0
+    _kv(t, "Avg ctx", f"{avg_ctx:,} tok" if avg_ctx else "—")
     _kv(t, "Aborts", str(session_aborts))
 
     # Model memory with bar
@@ -551,8 +551,6 @@ def _update_streaming_timing(active: int, avg_tps: float | None) -> None:
                 entry["dur"] = dur
                 entry["tps"] = avg_tps
                 entry["c_tok"] = est_tok
-                if est_tok > peak_ctx:
-                    pass
         _request_start = None
         _prev_session_reqs = session_reqs
 
