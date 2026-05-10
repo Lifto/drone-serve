@@ -403,7 +403,7 @@ def make_stats(status: dict) -> Panel:
     if offline:
         _kv(t, "Gen tok/s", "— (offline)")
     else:
-        _kv(t, "Gen tok/s", f"{cur_tps:.1f} cur / {avg_tps:.1f} avg", "bold bright_cyan")
+        _kv(t, "Gen tok/s", f"{cur_tps:.1f}/{avg_tps:.1f} avg", "bold bright_cyan")
     _kv(
         t, "Cache hit",
         f"{cache:.1f}%" if cache is not None else "— (offline)",
