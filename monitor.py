@@ -27,7 +27,7 @@ import rich.box as box
 # ━━━ config ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 PORT = int(os.environ.get("DRONE_SERVE_PORT", "8080"))
 BASE_URL = f"http://localhost:{PORT}"
-POLL_INTERVAL = 2.0
+POLL_INTERVAL = 0.25
 RESTARTS_PATH = Path("logs/restarts.jsonl")
 LOG_PATH = Path("logs/drone_serve.log")
 SPARK = "▁▂▃▄▅▆▇█"
@@ -64,6 +64,9 @@ log_pos: int = 0
 prev_total_tokens: int = 0
 _req_counter: int = 0
 _pending_completion: dict = {}
+_prev_active: int = 0
+_request_start: float | None = None
+_prev_session_reqs: int = 0
 
 
 # ━━━ data fetching ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -542,6 +545,31 @@ def check_quit() -> bool:
     return False
 
 
+def _update_streaming_timing(active: int, avg_tps: float | None) -> None:
+    global _prev_active, _request_start, _prev_session_reqs
+    wall = time.monotonic()
+
+    if _prev_active == 0 and active >= 1:
+        _request_start = wall
+
+    if _prev_active >= 1 and active == 0 and _request_start is not None:
+        dur = wall - _request_start
+        new_reqs = session_reqs - _prev_session_reqs
+        if new_reqs >= 1 and req_log:
+            entry = req_log[-1]
+            if entry.get("dur") is None and avg_tps and avg_tps > 0:
+                est_tok = int(dur * avg_tps)
+                entry["dur"] = dur
+                entry["tps"] = avg_tps
+                entry["c_tok"] = est_tok
+                if est_tok > peak_ctx:
+                    pass
+        _request_start = None
+        _prev_session_reqs = session_reqs
+
+    _prev_active = active
+
+
 # ━━━ main loop ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 async def _poll_once(client, console, restarts, last_check):
     now = asyncio.get_event_loop().time()
@@ -558,6 +586,9 @@ async def _poll_once(client, console, restarts, last_check):
 
     tps = status.get("avg_generation_tps")
     tps_history.append(float(tps) if tps is not None else 0.0)
+
+    active = status.get("active_requests", 0)
+    _update_streaming_timing(active, tps)
 
     return build_dashboard(health, status, restarts, console.width)
 
@@ -576,13 +607,13 @@ async def run() -> None:
 
         async with httpx.AsyncClient() as client:
             if interactive:
-                with Live(console=console, refresh_per_second=2, screen=True) as live:
+                with Live(console=console, refresh_per_second=4, screen=True) as live:
                     while True:
                         live.update(await _poll_once(client, console, restarts, last_check))
-                        for _ in range(int(POLL_INTERVAL * 10)):
+                        for _ in range(5):
                             if check_quit():
                                 return
-                            await asyncio.sleep(0.1)
+                            await asyncio.sleep(0.05)
             else:
                 while True:
                     console.print(await _poll_once(client, console, restarts, last_check))
