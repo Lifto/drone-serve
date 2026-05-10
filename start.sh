@@ -9,7 +9,7 @@
 #   DRONE_SERVE_MODEL_DIR      Model directory (default: ~/models)
 #   DRONE_SERVE_HOST           Bind address (default: 0.0.0.0)
 #   DRONE_SERVE_PORT           Port (default: 8080)
-#   DRONE_SERVE_MAX_MEMORY     Model weight memory (default: 24GB)
+#   DRONE_SERVE_MAX_MEMORY     Model weight memory (default: 30GB)
 #   DRONE_SERVE_MAX_PROCESS    Total process memory cap (default: disabled)
 #   DRONE_SERVE_HOT_CACHE      In-memory KV cache (default: 4GB)
 #   DRONE_SERVE_SSD_CACHE      SSD KV cache overflow (default: 50GB)
@@ -21,7 +21,7 @@ set -euo pipefail
 MODEL_DIR="${DRONE_SERVE_MODEL_DIR:-$HOME/models}"
 HOST="${DRONE_SERVE_HOST:-0.0.0.0}"
 PORT="${DRONE_SERVE_PORT:-8080}"
-MAX_MODEL_MEMORY="${DRONE_SERVE_MAX_MEMORY:-24GB}"
+MAX_MODEL_MEMORY="${DRONE_SERVE_MAX_MEMORY:-30GB}"
 MAX_PROCESS_MEMORY="${DRONE_SERVE_MAX_PROCESS:-disabled}"
 HOT_CACHE="${DRONE_SERVE_HOT_CACHE:-4GB}"
 SSD_CACHE="${DRONE_SERVE_SSD_CACHE:-50GB}"
