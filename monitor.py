@@ -594,7 +594,9 @@ async def _poll_once(client, console, restarts, last_check):
 
 
 async def run() -> None:
+    global _prev_session_reqs
     init_log_state()
+    _prev_session_reqs = session_reqs
     restarts = load_restarts()
     last_check = [0.0]
     console = Console()
