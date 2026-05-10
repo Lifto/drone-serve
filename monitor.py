@@ -181,8 +181,12 @@ def make_crashes(restarts: list[dict]) -> Panel:
                 ts = str(raw_ts)[:16]
             ec = entry.get("exit", "?")
             up = entry.get("uptime_s", "?")
+            reqs = entry.get("requests")
+            req_str = f"{reqs} reqs" if reqs is not None else ""
             label, color = classify_exit(ec) if isinstance(ec, int) else ("?", "dim")
             t.append(f"  {ts}  exit={str(ec):<4} up={up}s  ", style="dim white")
+            if req_str:
+                t.append(f"{req_str}  ", style="bright_white")
             t.append(f"[{label}]", style=color)
             if i < len(restarts) - 1:
                 t.append("\n")

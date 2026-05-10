@@ -66,6 +66,7 @@ log "  Log file:       $LOG_FILE"
 
 while true; do
     start_time=$(date +%s)
+    log_start_line=$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)
     log "omlx starting"
     omlx "${ARGS[@]}" >> "$LOG_FILE" 2>&1 &
     child=$!
@@ -73,8 +74,9 @@ while true; do
     wait $child || exit_code=$?
     end_time=$(date +%s)
     uptime=$((end_time - start_time))
+    requests=$(tail -n +"$((log_start_line + 1))" "$LOG_FILE" | grep -c "Cache phase timings" || true)
 
-    echo "{\"ts\":\"$(date -u '+%Y-%m-%dT%H:%M:%SZ')\",\"exit\":$exit_code,\"uptime_s\":$uptime}" >> "$RESTART_LOG"
-    log "died (exit $exit_code, uptime ${uptime}s), restarting in ${RESTART_DELAY}s"
+    echo "{\"ts\":\"$(date -u '+%Y-%m-%dT%H:%M:%SZ')\",\"exit\":$exit_code,\"uptime_s\":$uptime,\"requests\":$requests}" >> "$RESTART_LOG"
+    log "died (exit $exit_code, uptime ${uptime}s, ${requests} reqs), restarting in ${RESTART_DELAY}s"
     sleep "$RESTART_DELAY"
 done
