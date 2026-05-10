@@ -64,6 +64,7 @@ _pending_completion: dict = {}
 _prev_active: int = 0
 _request_start: float | None = None
 _prev_session_reqs: int = 0
+_prev_completion_tokens: int = 0
 
 
 # ━━━ data fetching ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -479,8 +480,8 @@ def build_dashboard(
         left = Layout(name="left", ratio=2)
         left.split_column(
             Layout(log_panel),
-            Layout(hist_r, size=5),
-            Layout(hist_t, size=5),
+            Layout(hist_r, size=4),
+            Layout(hist_t, size=4),
         )
         mid.split_row(left, Layout(stats))
         layout.split_column(
@@ -492,8 +493,8 @@ def build_dashboard(
         left = Layout(name="left", ratio=2)
         left.split_column(
             Layout(log_panel),
-            Layout(hist_r, size=5),
-            Layout(hist_t, size=5),
+            Layout(hist_r, size=4),
+            Layout(hist_t, size=4),
         )
         mid.split_row(left, Layout(stats, minimum_size=28))
         layout.split_column(
@@ -504,8 +505,8 @@ def build_dashboard(
         layout.split_column(
             Layout(hdr, size=3),
             Layout(log_panel, size=12),
-            Layout(hist_r, size=5),
-            Layout(hist_t, size=5),
+            Layout(hist_r, size=4),
+            Layout(hist_t, size=4),
             Layout(stats, size=10),
         )
 
@@ -561,13 +562,23 @@ async def _poll_once(client, console, restarts, last_check):
     active = status.get("active_requests", 0)
     _update_streaming_timing(active, status.get("avg_generation_tps"))
 
+    global _prev_completion_tokens
+    cur_tokens = status.get("total_completion_tokens", 0)
+    if _prev_completion_tokens and cur_tokens > _prev_completion_tokens:
+        delta = cur_tokens - _prev_completion_tokens
+        now_epoch = int(time.time())
+        minute = now_epoch - (now_epoch % 60)
+        tok_bins[minute] = tok_bins.get(minute, 0) + delta
+    _prev_completion_tokens = cur_tokens
+
     return build_dashboard(health, status, restarts, console.width)
 
 
 async def run() -> None:
-    global _prev_session_reqs
+    global _prev_session_reqs, _prev_completion_tokens
     init_log_state()
     _prev_session_reqs = session_reqs
+    _prev_completion_tokens = 0
     restarts = load_restarts()
     last_check = [0.0]
     console = Console()
