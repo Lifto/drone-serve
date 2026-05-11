@@ -41,6 +41,7 @@ REQUEST_RE = re.compile(
 COMPLETION_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+"
     r" - omlx\.server - INFO - Chat completion: (\d+) tokens in ([\d.]+)s \(([\d.]+) tok/s\)"
+    r"(?:, prompt: (\d+))?"
 )
 ABORT_RE = re.compile(
     r" - omlx\.engine\.batched - INFO - \[stream_generate\] Aborting request"
@@ -67,6 +68,8 @@ _prev_session_reqs: int = 0
 _prev_completion_tokens: int = 0
 _prompt_at_start: int = 0
 _completion_at_start: int = 0
+_current_status: str = ""
+_status_changed_at: float = time.monotonic()
 
 
 # ━━━ data fetching ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -124,13 +127,14 @@ def _process_log_line(line: str) -> None:
         session_aborts += 1
         return
 
-    # Non-streaming completion (has token data)
+    # Completion summary (non-streaming always, streaming with omlx patch)
     m = COMPLETION_RE.match(line)
     if m:
         ts_str = m.group(1)
         tokens = int(m.group(2))
         dur = float(m.group(3))
         tps = float(m.group(4))
+        p_tok = int(m.group(5)) if m.group(5) else None
         try:
             ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S")
             epoch = int(ts.timestamp())
@@ -143,8 +147,10 @@ def _process_log_line(line: str) -> None:
             req_log[-1]["c_tok"] = tokens
             req_log[-1]["dur"] = dur
             req_log[-1]["tps"] = tps
+            if p_tok is not None:
+                req_log[-1]["p_tok"] = p_tok
         else:
-            _pending_completion.update({"tokens": tokens, "dur": dur, "tps": tps})
+            _pending_completion.update({"tokens": tokens, "dur": dur, "tps": tps, "p_tok": p_tok})
         return
 
     # Completed request (Cache phase timings — fires once per request)
@@ -169,6 +175,7 @@ def _process_log_line(line: str) -> None:
             entry["c_tok"] = _pending_completion.get("tokens")
             entry["dur"] = _pending_completion.get("dur")
             entry["tps"] = _pending_completion.get("tps")
+            entry["p_tok"] = _pending_completion.get("p_tok")
             _pending_completion.clear()
         req_log.append(entry)
 
@@ -301,12 +308,15 @@ def make_header(status_data: dict) -> Panel:
     t.append(f"    ▸ {session_reqs} reqs", style="bright_white")
     t.append(f"    ◆ {rpm:.1f}/min", style="dim bright_cyan")
     t.append("    ")
+    elapsed = time.monotonic() - _status_changed_at
+    age = f"{int(elapsed)}s" if elapsed < 120 else f"{int(elapsed // 60)}m{int(elapsed % 60):02d}s"
     if down:
         t.append("● DOWN", style="bold bright_red")
     elif active:
         t.append("● GEN ", style="bold bright_green")
     else:
         t.append("● IDLE", style="dim")
+    t.append(f"  {age}", style="dim")
 
     return Panel(t, box=box.HEAVY, style="bright_magenta on black", padding=(0, 1))
 
@@ -570,6 +580,12 @@ async def _poll_once(client, console, restarts, last_check):
     )
 
     active = status.get("active_requests", 0)
+    down_flag = health.get("_down", False)
+    new_status = "DOWN" if down_flag else ("GEN" if active else "IDLE")
+    global _current_status, _status_changed_at
+    if new_status != _current_status:
+        _current_status = new_status
+        _status_changed_at = time.monotonic()
     _update_streaming_timing(
         active,
         status.get("total_prompt_tokens", 0),
